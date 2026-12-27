@@ -372,6 +372,19 @@ runs:
 
 ---
 
+## Measured: watching a CRDT merge-conflict stream (Thor revisit, 2026-12-27)
+
+From the same revisit (SuperInstance-papers,
+`white-papers/thor-revisit/01-crdt-thor-revisit.md`): merge conflicts
+arrive as a Bernoulli stream (honest rate 0.05). A windowed z-test
+peeked after every event false-alarmed on **98–100%** of honest streams
+at nominal alpha = 0.05 (60 trials). An e-process over the same stream
+held false alarms to **0–6.7%** and detected an equivocating peer
+(conflict rate 0.30) in 100% of trials. `examples/conflict_watch.rs`
+runs the contrast against this crate: on the honest stream the
+e-process never alarms while the peeked z-test alarms at event 1,546;
+on the attacked stream the e-process alarms 164 events after onset.
+
 ## 4. API guide
 
 Every fallible operation returns `Result<_, e_process::Error>`. No
