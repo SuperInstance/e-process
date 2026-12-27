@@ -1,0 +1,19 @@
+[package]
+name = "e-process"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Anytime-valid inference: e-values, betting e-processes, and confidence sequences for bounded means that stay valid under continuous peeking and optional stopping."
+license = "MIT"
+repository = "https://github.com/SuperInstance/e-process"
+homepage = "https://github.com/SuperInstance/e-process"
+documentation = "https://docs.rs/e-process"
+readme = "README.md"
+keywords = ["e-value", "sequential-testing", "statistics", "martingale", "anytime-valid"]
+categories = ["mathematics", "science", "algorithms"]
+exclude = [".github/"]
+
+[dependencies]
+
+[profile.test]
+opt-level = 2
