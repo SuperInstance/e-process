@@ -107,3 +107,16 @@ fn monitor::Monitor::max_e_value(&self) -> EValue
 ## When NOT to use
 
 Not for a single fixed-horizon test with no peeking (a z-test is more powerful), and not for unbounded or heavy-tailed data: observations must lie in [0, 1], so rescale [a, b] data with (x-a)/(b-a) first and do not feed raw counts, latencies, or returns. It tests a bounded mean only - no regression, no ODE integration, no autograd or parameter training. For many simultaneous hypotheses/subsets use seqe-guard.
+
+## Not this? Look next
+
+- Many hypotheses/subsets with simultaneous true-discovery bounds? Use `seqe-guard`.
+- One fixed-horizon A/B test, no peeking? Use `ab-testing` (more powerful there). `anytime-valid` is the deprecated duplicate of this crate - do not pick it.
+
+## Goes with
+
+Bounded observation stream -> `BettingEProcess`/`ConfidenceSequence` -> stop/continue decision at any peek. E-values from independent shards combine via `EValue::mean` (arbitrary dependence) into one anytime-valid verdict.
+
+## Help improve / expand
+
+Add a simulation test in `tests/` pinning Ville validity empirically (null rejection rate <= alpha over seeded runs); done = `cargo test` green. A rescaling helper for [a,b] data with refusal on a>=b is a welcome expansion.
