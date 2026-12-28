@@ -11,7 +11,9 @@
 //!
 //! * [`EValue`] — an e-value in log space, with [`EValue::product`]
 //!   (needs independence) and [`EValue::mean`] (valid under any
-//!   dependence).
+//!   dependence). For e-values fed in from outside, [`EValue::guarded`]
+//!   and [`EValue::guarded_product`] apply a bet cap so one zero factor
+//!   cannot zero the accumulated evidence forever.
 //! * [`MeanTest`] — a betting martingale testing the mean of
 //!   `[0, 1]`-valued observations ([`Bet::Grapa`], [`Bet::PlugIn`],
 //!   [`Bet::Fixed`]; one- or two-sided).
@@ -48,7 +50,7 @@ mod monitor;
 pub use betting::{Alternative, Bet, EProcess, MeanTest, DEFAULT_MAX_FRACTION};
 pub use cs::{ConfidenceSequence, Interval};
 pub use error::Error;
-pub use evalue::{ville_threshold, EValue};
+pub use evalue::{ville_threshold, EValue, DEFAULT_GUARD_EPS};
 pub use monitor::{Monitor, Verdict};
 
 /// Compiles and runs every Rust code block in README.md as a doctest.

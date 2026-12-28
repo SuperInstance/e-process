@@ -52,6 +52,12 @@ pub enum Error {
     },
     /// All mixture weights were zero, so they cannot be normalised.
     ZeroTotalWeight,
+    /// A bet-cap fraction `eps` (see [`crate::EValue::guarded`]) was
+    /// outside the open interval `(0, 1)`.
+    GuardEpsOutOfRange {
+        /// The rejected fraction.
+        value: f64,
+    },
 }
 
 impl fmt::Display for Error {
@@ -86,6 +92,9 @@ impl fmt::Display for Error {
                 )
             }
             Error::ZeroTotalWeight => write!(f, "mixture weights sum to zero"),
+            Error::GuardEpsOutOfRange { value } => {
+                write!(f, "bet-cap fraction {value} is outside (0, 1)")
+            }
         }
     }
 }
@@ -107,6 +116,15 @@ pub(crate) fn check_alpha(alpha: f64) -> Result<f64, Error> {
         Ok(alpha)
     } else {
         Err(Error::AlphaOutOfRange { alpha })
+    }
+}
+
+/// Check that a bet-cap fraction `eps` is in `(0, 1)` (NaN fails).
+pub(crate) fn check_guard_eps(eps: f64) -> Result<f64, Error> {
+    if eps > 0.0 && eps < 1.0 {
+        Ok(eps)
+    } else {
+        Err(Error::GuardEpsOutOfRange { value: eps })
     }
 }
 

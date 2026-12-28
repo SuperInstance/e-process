@@ -1,5 +1,29 @@
 # e-process
 
+**One bad sample blinds the naive monitor.** Feed an e-process e-values
+from outside — a plug-in likelihood ratio, another model's scores — and
+a single confidently-wrong sample can carry a factor of exactly 0 (in
+the recorded case, a materialised probability that underflowed to 0.0
+in float32). The product hits zero and stays zero: the accumulated
+evidence is gone and the monitor can never alarm again, however strong
+the later evidence. In the run this crate's guard is tested against
+(paper 13, §3.3), the naive process had climbed to `log10 E ≈ 113`
+before the bad sample arrived.
+
+The fix shipped in 0.1.3 is a **bet cap** for outside e-values:
+`EValue::guarded(eps)` replaces each factor `e` by `(1 − ε)·e + ε ≥ ε`,
+so one bad sample can cost at most `−log10 ε` dex of evidence — a bound
+stated before any data is seen — instead of all of it. The cost,
+measured by the pre-registered verdict rule in `tests/prereg_guard.rs`
+on the exact sequence that killed the naive process: the guarded
+process ends at `log10 E = 110.8` with a worst single-step drop of
+2.00 dex at `ε = 0.01`, an in-distribution cost of 0.82% of final
+evidence, and no extra steps to threshold on the fixture stream (the
+rule's bounds: drop ≤ 2.05 dex, cost ≤ 2%, steps inflation ≤ 25%). The
+cap is opt-in and not default-on: `EValue::product` is unchanged, and
+§2.2 states the conditions. `seqe-guard` 0.1.2 carries the same cap for
+its product.
+
 **A test whose wealth stays below `1/α` with probability at least `1 − α`,
 at every time at once, so you can look at your data after every
 observation and stop whenever you like without inflating the error rate.**
@@ -11,7 +35,7 @@ conditions under which each one is valid. It has no dependencies.
 
 ```toml
 [dependencies]
-e-process = "0.1.0"
+e-process = "0.1.3"
 ```
 
 ---
@@ -105,6 +129,26 @@ The null hypotheses tested here are:
   Counterexample: let `E = 2` with probability 1/2 and `0` otherwise. Then
   `E[E] = 1` but `E[E·E] = 2`. The test
   `product_of_dependent_e_values_exact_counterexample` checks this.
+
+**Outside e-values and the bet cap.** The product has an absorbing
+zero: one factor of 0 makes every later product 0. This crate's own
+betting factors cannot be zero (§2.4 truncates them at `1 − c > 0`),
+but e-values computed elsewhere — a plug-in likelihood ratio whose
+materialised probability underflows, a `Threshold`-style score that
+returns exact zeros — can be, and a `Monitor` fed the running product
+is then blind forever. The **bet cap** `(1 − ε)·E + ε`
+(`EValue::guarded`, `EValue::guarded_product`) mixes each outside
+factor with the no-bet factor 1, the same truncation §2.4 applies
+inside `MeanTest`. It is an e-value whenever `E` is, by the mean
+bullet above (a mixture with the constant e-value 1). It changes
+nothing about the independence condition: a capped product of
+dependent e-values is still not an e-value in general. What it buys
+is a pre-stated damage bound — no single factor can multiply the
+accumulated evidence by less than `ε` — at the price of a `(1 − ε)`
+stake tax on every ordinary factor. `ε` must be fixed before the
+stream is seen; `DEFAULT_GUARD_EPS = 0.0089` is a documented
+suggestion (worst single-step loss `−log10 ε ≈ 2.05` dex), and paper
+13's pre-committed value was `ε = 0.01` (2.00 dex).
 
 ### 2.3 Test supermartingales and Ville's inequality
 
@@ -252,6 +296,9 @@ provable interval with exact bisection.
 | CS time-uniform coverage | theorem; simulated | `confidence_sequence_time_uniform_coverage` |
 | Running intersection nests and shrinks | by construction; tested over 2,000 steps | `confidence_sequence_shrinks_and_running_intersection_nests` |
 | Power and CS width figures | measured only (§3), single seeded runs | `examples/proving_ground.rs` |
+| Bet cap: guarded factor ≥ `ε`; worst one-step loss ≤ `−log10 ε` | proved (construction, §2.2); formula checked on a grid incl. `e = 0, 1e6` and log-space extremes | `guarded_matches_the_mixture_formula_and_validates_eps`, `guarded_zero_factor_is_exactly_eps_and_product_is_unchanged` |
+| Bet cap survives the recorded failure at the pre-registered bounds | tested: fixture of §3.3 (climb to `log10 E ≈ 113`, one underflowed factor, naive product exactly 0); rule = guarded min `log10 E > −300`, worst drop ≤ 2.05 dex, in-distribution cost ≤ 2%, steps inflation ≤ 25% — all four hold (2.256, 2.00 dex, 0.82%, 0%) | `tests/prereg_guard.rs`; `examples/guarded.rs` |
+| The cap is not default-on: plain `product` still zeroes on a zero factor | tested | `guarded_zero_factor_is_exactly_eps_and_product_is_unchanged` |
 
 ---
 
@@ -372,18 +419,136 @@ runs:
 
 ---
 
-## Measured: watching a CRDT merge-conflict stream (Thor revisit, 2026-12-27)
+### 3.3 The bet cap on the recorded failure (`examples/guarded.rs`, quoted verbatim)
 
-From the same revisit (SuperInstance-papers,
-`white-papers/thor-revisit/01-crdt-thor-revisit.md`): merge conflicts
-arrive as a Bernoulli stream (honest rate 0.05). A windowed z-test
-peeked after every event false-alarmed on **98–100%** of honest streams
-at nominal alpha = 0.05 (60 trials). An e-process over the same stream
-held false alarms to **0–6.7%** and detected an equivocating peer
-(conflict rate 0.30) in 100% of trials. `examples/conflict_watch.rs`
-runs the contrast against this crate: on the honest stream the
-e-process never alarms while the peeked z-test alarms at event 1,546;
-on the attacked stream the e-process alarms 164 events after onset.
+```rust
+//! The bet cap, on the exact sequence that killed the naive plug-in.
+//!
+//! Narrated example for e-process 0.1.3. It replays the failure
+//! recorded in paper 13: a plug-in e-process monitoring a frozen
+//! decision head climbed to log10 E ≈ 113, then one confidently-wrong
+//! sample — its materialised probability underflowed to exactly 0.0 in
+//! float32 — crashed the accumulated evidence to exactly zero. A
+//! product that hits zero stays zero: the monitor could never alarm
+//! again.
+//!
+//! The same factors, passed through `EValue::guarded` (a bet cap:
+//! `ẽ = (1 − ε)·e + ε`), survive. The numbers printed below are the
+//! pre-registered verdict rule of paper 13, also shipped as
+//! `tests/prereg_guard.rs`. Run with: `cargo run --example guarded`.
+
+use e_process::{EValue, Monitor};
+
+const LN10: f64 = std::f64::consts::LN_10;
+
+fn log10(e: EValue) -> f64 {
+    e.ln() / LN10
+}
+
+fn main() -> Result<(), e_process::Error> {
+    // ---- The naive failure, reproduced in f32 ----------------------
+    // 50 plug-in factors of 10^2.26 climb to log10 E ≈ 113. The bad
+    // sample's factor, 10^-50 as a materialised f32 probability, is
+    // exactly 0.0; its logarithm is -inf; the evidence is gone.
+    let climb = 10f32.powf(2.26);
+    let mut ln_sum: f32 = 0.0;
+    for _ in 0..50 {
+        ln_sum += climb.ln();
+    }
+    println!("naive climb:            log10 E = {:.1}", ln_sum as f64 / LN10);
+    let bad = 1e-50f64 as f32;
+    ln_sum += bad.ln();
+    println!("naive after bad sample: E = {} (exactly zero, forever)", ln_sum.exp());
+
+    // ---- The guarded version survives the same factors -------------
+    // Paper 13's pre-committed eps = 0.01: worst single-step loss is
+    // -log10(eps) = 2.00 dex by construction.
+    let eps = 0.01;
+    let mut factors: Vec<EValue> = (0..50)
+        .map(|_| EValue::new(10f64.powf(2.26)).unwrap())
+        .collect();
+    factors.push(EValue::new(1e-50).unwrap());
+
+    let mut min_log10 = f64::INFINITY;
+    let mut prev = 0.0;
+    let mut worst_drop = 0.0_f64;
+    for k in 1..=factors.len() {
+        let g = EValue::guarded_product(factors[..k].iter().copied(), eps)?;
+        let l = log10(g);
+        min_log10 = min_log10.min(l);
+        worst_drop = worst_drop.max(prev - l);
+        prev = l;
+    }
+    println!("guarded (eps = {eps}):  min log10 E = {min_log10:.3}, worst single-step drop = {worst_drop:.2} dex, final log10 E = {prev:.1}");
+
+    // ---- What the cap costs in-distribution ------------------------
+    // 200 ordinary factors of e = 1.5: compare final evidence and
+    // steps to the Ville threshold log10 E >= 2, naive vs guarded.
+    let stream: Vec<EValue> = (0..200).map(|_| EValue::new(1.5).unwrap()).collect();
+    let naive_final = log10(EValue::product(stream.iter().copied()));
+    let guarded_final = log10(EValue::guarded_product(stream.iter().copied(), eps)?);
+    let cost = (naive_final - guarded_final) / naive_final;
+    let steps_to = |guarded: bool| -> usize {
+        let mut acc = EValue::ONE;
+        for (i, &f) in stream.iter().enumerate() {
+            let f = if guarded { f.guarded(eps).unwrap() } else { f };
+            acc = EValue::product([acc, f]);
+            if log10(acc) >= 2.0 {
+                return i + 1;
+            }
+        }
+        usize::MAX
+    };
+    let (n_steps, g_steps) = (steps_to(false), steps_to(true));
+    println!(
+        "in-distribution cost:   {:.2}% of final evidence; steps to log10 E >= 2: {n_steps} naive vs {g_steps} guarded ({:.0}% inflation)",
+        cost * 100.0,
+        (g_steps as f64 - n_steps as f64) / n_steps as f64 * 100.0
+    );
+
+    // ---- Feeding a Monitor -----------------------------------------
+    // Guard each outside factor as it arrives; the monitor's rule is
+    // unchanged, but a zero can no longer end the stream.
+    let mut monitor = Monitor::new(0.05)?;
+    let mut acc = EValue::ONE;
+    for &f in &factors {
+        acc = EValue::product([acc, f.guarded(eps)?]);
+        monitor.observe(acc);
+    }
+    println!(
+        "monitor verdict after the bad sample: {:?} (max log10 E seen = {:.1})",
+        monitor.verdict(),
+        log10(monitor.max_e_value())
+    );
+    Ok(())
+}
+```
+
+Output (`cargo run --example guarded`):
+
+```text
+naive climb:            log10 E = 113.0
+naive after bad sample: E = 0 (exactly zero, forever)
+guarded (eps = 0.01):  min log10 E = 2.256, worst single-step drop = 2.00 dex, final log10 E = 110.8
+in-distribution cost:   0.82% of final evidence; steps to log10 E >= 2: 12 naive vs 12 guarded (0% inflation)
+monitor verdict after the bad sample: Reject { at: 1 } (max log10 E seen = 112.8)
+```
+
+The fixture is paper 13's: the naive plug-in that climbed to
+`log10 E ≈ 113` and crashed to exactly 0 on one confidently-wrong
+sample whose materialised probability underflowed in float32. The
+four numbers the pre-registered verdict rule bounds — guarded minimum
+`log10 E`, worst single-step drop, in-distribution cost, steps-to-
+threshold inflation — are 2.256, 2.00 dex, 0.82% and 0% against bounds
+of `> −300`, `≤ 2.05` dex, `≤ 2%` and `≤ 25%` (`docs/PREREG.md`).
+Paper 13's own run, on a frozen decision head over 1,500-step streams,
+measured the same shape: guarded worst drop exactly 2.00 dex at the
+fatal step, guarded minimum `log10 E = 0.299` on the shifted stream,
+detection at the same step (7) as the naive variant. Those are that
+experiment's numbers, not this crate's; the crate's numbers are the
+fixture's, above.
+
+---
 
 ## 4. API guide
 
@@ -400,6 +565,9 @@ library code.
 | `.rejects(alpha)` | `E ≥ 1/α`, compared in log space | O(1) | `alpha ∉ (0,1)` → `AlphaOutOfRange` |
 | `.p_value()` | `min(1, 1/E)` | O(1) | — |
 | `EValue::product(iter)` | product; **needs independence** (§2.2) | O(n) | never; empty → `ONE` |
+| `e.guarded(eps)` | bet cap `(1−ε)·e + ε ≥ ε` for outside e-values (§2.2) | O(1) | `eps ∉ (0,1)` → `GuardEpsOutOfRange` |
+| `EValue::guarded_product(iter, eps)` | product of bet-capped factors; same independence condition as `product` | O(n) | `GuardEpsOutOfRange` |
+| `DEFAULT_GUARD_EPS` | suggested `eps = 0.0089` (worst single-step loss ≈ 2.05 dex); a suggestion, never applied implicitly | — | — |
 | `EValue::mean(iter)` | mean; valid under any dependence | O(n) | empty → `NoEValues` |
 | `EValue::weighted_mean(iter of (w, e))` | fixed-weight mixture | O(n) | bad weight → `InvalidWeight`; Σw = 0 → `ZeroTotalWeight` |
 | `ville_threshold(alpha)` | `1/α` | O(1) | `AlphaOutOfRange` |
@@ -480,7 +648,15 @@ and feed the result to one `Monitor`. Section 3.2 measures all three cases.
   `+inf` log sum to `f64::MAX`.
 * **Platform.** The crate needs `std` (it uses `Vec` and
   `std::error::Error`) and has no `unsafe`. The declared MSRV is 1.70 but
-  has only been built and tested with rustc 1.93.1.
+  has only been built and tested with rustc 1.93.1 (0.1.2) and 1.99.1
+  (0.1.3).
+* **The bet cap bounds damage, not correctness, and is not
+  default-on.** A guarded process survives a bad sample; whether the
+  surviving process's alarms are right is a separate question (paper
+  13, §5). On a stream with no confidently-wrong samples the cap costs
+  its `(1 − ε)` stake tax and returns nothing — the ≤ 2% in-distribution
+  cost bound is the contract, not a promise of a gain. And `ε` tuned
+  after seeing the stream voids the pre-stated reading of the bound.
 * **Not provided:** mixture/universal-inference e-processes, e-values for
   composite parametric nulls, e-BH multiple testing, and change detection.
 

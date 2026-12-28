@@ -1,7 +1,17 @@
 //! E-values in log space, Ville's threshold, and the two ways to combine
 //! e-values (product and mean) together with the conditions each needs.
 
-use crate::error::{check_alpha, Error};
+use crate::error::{check_alpha, check_guard_eps, Error};
+
+/// Suggested bet-cap fraction for [`EValue::guarded`]:
+/// `eps = 0.0089`, chosen so the worst single-step loss it permits is
+/// `-log10(eps) ≈ 2.05` dex (see `docs/PREREG.md`). This is a
+/// documented suggestion, not a default: the guard is never applied
+/// unless you call [`EValue::guarded`] or [`EValue::guarded_product`],
+/// and `eps` must be fixed before the stream is seen. Paper 13, whose
+/// verdict rule is this crate's shipped test, pre-committed
+/// `eps = 0.01` (worst single-step loss exactly 2.00 dex).
+pub const DEFAULT_GUARD_EPS: f64 = 0.0089;
 
 /// A non-negative e-value, stored as its natural logarithm.
 ///
@@ -104,6 +114,95 @@ impl EValue {
         EValue {
             ln: ln.min(f64::MAX),
         }
+    }
+
+    /// This e-value with a **bet cap** applied: `(1 - eps) * e + eps`.
+    ///
+    /// For e-values that arrive from outside this crate's own betting
+    /// tests — a plug-in likelihood ratio, another model's score — a
+    /// single factor can be 0 (or underflow to it), and one zero factor
+    /// makes [`EValue::product`] zero forever: the monitor it feeds can
+    /// never alarm again. The cap mixes the factor with the no-bet
+    /// factor 1, exactly the truncation [`crate::MeanTest`] already
+    /// applies to its own bets. The result is at least `eps`, so one
+    /// bad factor can multiply accumulated evidence by no less than
+    /// `eps`: the worst single-step loss is `-log10(eps)` dex, a number
+    /// stated before any data is seen.
+    ///
+    /// The guarded value is still an e-value: if `E[e] <= 1` then
+    /// `E[(1 - eps) e + eps] = (1 - eps) E[e] + eps <= 1`. The cost is
+    /// the stake tax `(1 - eps)` on every ordinary factor; `eps` must
+    /// be fixed in advance, not tuned on the stream. See
+    /// [`DEFAULT_GUARD_EPS`] for a suggested value. Computed in log
+    /// space, so huge e-values stay finite and `e = 0` maps to exactly
+    /// `eps`.
+    ///
+    /// # Errors
+    /// [`Error::GuardEpsOutOfRange`] unless `0 < eps < 1`. Cost: O(1).
+    ///
+    /// ```
+    /// use e_process::EValue;
+    ///
+    /// let zero = EValue::new(0.0)?;
+    /// assert!((zero.guarded(0.01)?.value() - 0.01).abs() < 1e-15);
+    /// let big = EValue::new(100.0)?;
+    /// assert!((big.guarded(0.01)?.value() - 99.01).abs() < 1e-9);
+    /// # Ok::<(), e_process::Error>(())
+    /// ```
+    pub fn guarded(self, eps: f64) -> Result<EValue, Error> {
+        let eps = check_guard_eps(eps)?;
+        // ln((1 - eps) * e + eps) as a two-term log-sum-exp:
+        // ln(1 - eps) + ln e, and ln eps. `ln e = -inf` (e = 0) drops
+        // the first term, leaving exactly ln eps.
+        let ln = log_sum_exp(&[(1.0 - eps).ln() + self.ln, eps.ln()]);
+        Ok(EValue { ln })
+    }
+
+    /// Product of bet-capped e-values: every factor is passed through
+    /// [`EValue::guarded`] with the same `eps` before multiplying.
+    ///
+    /// **Same validity conditions as [`EValue::product`]** —
+    /// independence, or each factor an e-value conditionally on the
+    /// previous ones. The cap does not repair dependence. What it
+    /// repairs is the zero: no factor can zero the product, and the
+    /// worst single-step drop of the accumulated log-evidence is
+    /// `-log10(eps)` dex.
+    ///
+    /// The plain [`EValue::product`] is unchanged and still zeroes on
+    /// a zero factor; the cap is opt-in, here or per factor via
+    /// [`EValue::guarded`].
+    ///
+    /// # Errors
+    /// [`Error::GuardEpsOutOfRange`] unless `0 < eps < 1`. Cost: O(n).
+    ///
+    /// ```
+    /// use e_process::EValue;
+    ///
+    /// // The hole: a zero factor through the plain product ends the
+    /// // stream — the product is zero and can never recover.
+    /// let naive = EValue::product([EValue::new(100.0)?, EValue::new(0.0)?]);
+    /// assert_eq!(naive.value(), 0.0);
+    ///
+    /// // The guarded product survives the same factors.
+    /// let guarded = EValue::guarded_product(
+    ///     [EValue::new(100.0)?, EValue::new(0.0)?],
+    ///     0.01,
+    /// )?;
+    /// assert!(guarded.value() > 0.0);
+    /// # Ok::<(), e_process::Error>(())
+    /// ```
+    pub fn guarded_product<I: IntoIterator<Item = EValue>>(
+        items: I,
+        eps: f64,
+    ) -> Result<EValue, Error> {
+        let eps = check_guard_eps(eps)?;
+        let mut ln = 0.0_f64;
+        for e in items {
+            ln += e.guarded(eps)?.ln;
+        }
+        Ok(EValue {
+            ln: ln.min(f64::MAX),
+        })
     }
 
     /// Arithmetic mean of e-values.
