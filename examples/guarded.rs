@@ -31,10 +31,16 @@ fn main() -> Result<(), e_process::Error> {
     for _ in 0..50 {
         ln_sum += climb.ln();
     }
-    println!("naive climb:            log10 E = {:.1}", ln_sum as f64 / LN10);
+    println!(
+        "naive climb:            log10 E = {:.1}",
+        ln_sum as f64 / LN10
+    );
     let bad = 1e-50f64 as f32;
     ln_sum += bad.ln();
-    println!("naive after bad sample: E = {} (exactly zero, forever)", ln_sum.exp());
+    println!(
+        "naive after bad sample: E = {} (exactly zero, forever)",
+        ln_sum.exp()
+    );
 
     // ---- The guarded version survives the same factors -------------
     // Paper 13's pre-committed eps = 0.01: worst single-step loss is

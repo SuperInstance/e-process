@@ -38,7 +38,10 @@ fn naive_f32_fixture() -> (f32, f64) {
     }
     let log10_before = ln_sum as f64 / std::f64::consts::LN_10;
     let bad = 1e-50f64 as f32;
-    assert_eq!(bad, 0.0, "the bad factor must underflow to exactly 0 in f32");
+    assert_eq!(
+        bad, 0.0,
+        "the bad factor must underflow to exactly 0 in f32"
+    );
     ln_sum += bad.ln(); // ln(0) = -inf: the evidence is gone
     (ln_sum.exp(), log10_before)
 }
@@ -99,16 +102,18 @@ fn prereg_verdict_rule_paper13_eps() {
     // (c) and (d) in-distribution: 200 factors of e = 1.5.
     let stream: Vec<EValue> = (0..200).map(|_| EValue::new(1.5).unwrap()).collect();
     let naive_final = log10(EValue::product(stream.iter().copied()));
-    let guarded_final = log10(
-        EValue::guarded_product(stream.iter().copied(), EPS_PAPER).unwrap(),
-    );
+    let guarded_final = log10(EValue::guarded_product(stream.iter().copied(), EPS_PAPER).unwrap());
     let cost = (naive_final - guarded_final) / naive_final;
     assert!(cost <= 0.02, "(c) in-distribution cost = {:.4}", cost);
 
     let steps_to = |guarded: bool| -> usize {
         let mut acc = EValue::ONE;
         for (i, &f) in stream.iter().enumerate() {
-            let f = if guarded { f.guarded(EPS_PAPER).unwrap() } else { f };
+            let f = if guarded {
+                f.guarded(EPS_PAPER).unwrap()
+            } else {
+                f
+            };
             acc = EValue::product([acc, f]);
             if log10(acc) >= 2.0 {
                 return i + 1;
@@ -118,8 +123,7 @@ fn prereg_verdict_rule_paper13_eps() {
     };
     let naive_steps = steps_to(false);
     let guarded_steps = steps_to(true);
-    let inflation =
-        (guarded_steps as f64 - naive_steps as f64) / naive_steps as f64;
+    let inflation = (guarded_steps as f64 - naive_steps as f64) / naive_steps as f64;
     assert!(
         inflation <= 0.25,
         "(d) steps inflation = {inflation:.3} ({naive_steps} -> {guarded_steps})"
@@ -131,7 +135,10 @@ fn suggested_default_eps_survives_the_fixture() {
     assert_eq!(DEFAULT_GUARD_EPS, 0.0089);
     // The documented bound at the suggested eps: ≈ 2.05 dex.
     let bound = -DEFAULT_GUARD_EPS.log10();
-    assert!((bound - 2.05).abs() < 0.001, "bound at default eps = {bound}");
+    assert!(
+        (bound - 2.05).abs() < 0.001,
+        "bound at default eps = {bound}"
+    );
     let factors = fixture_factors();
     let g = guarded_prefix_log10s(&factors, DEFAULT_GUARD_EPS);
     let min_log10 = g.iter().copied().fold(f64::INFINITY, f64::min);

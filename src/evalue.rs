@@ -151,11 +151,9 @@ impl EValue {
     /// ```
     pub fn guarded(self, eps: f64) -> Result<EValue, Error> {
         let eps = check_guard_eps(eps)?;
-        // ln((1 - eps) * e + eps) as a two-term log-sum-exp:
-        // ln(1 - eps) + ln e, and ln eps. `ln e = -inf` (e = 0) drops
-        // the first term, leaving exactly ln eps.
-        let ln = log_sum_exp(&[(1.0 - eps).ln() + self.ln, eps.ln()]);
-        Ok(EValue { ln })
+        Ok(EValue {
+            ln: guarded_ln(self.ln, eps),
+        })
     }
 
     /// Product of bet-capped e-values: every factor is passed through
@@ -198,7 +196,7 @@ impl EValue {
         let eps = check_guard_eps(eps)?;
         let mut ln = 0.0_f64;
         for e in items {
-            ln += e.guarded(eps)?.ln;
+            ln += guarded_ln(e.ln, eps);
         }
         Ok(EValue {
             ln: ln.min(f64::MAX),
@@ -278,6 +276,17 @@ pub(crate) fn ln_ville_threshold(alpha: f64) -> Result<f64, Error> {
 
 /// `ln(sum exp(l_i))`, stable for large and `-inf` entries. Empty input
 /// gives `-inf`.
+/// `ln((1 - eps) * e^l + eps)` as a two-term log-sum-exp. `l = -inf`
+/// (e = 0) drops the first term, leaving exactly `ln eps`. Both `ln_1p`
+/// calls keep full precision when `eps` is tiny; `(1.0 - eps).ln()`
+/// (0.1.3) loses most digits of `eps` below about 1e-8.
+fn guarded_ln(l: f64, eps: f64) -> f64 {
+    let a = (-eps).ln_1p() + l;
+    let b = eps.ln();
+    let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+    hi + (lo - hi).exp().ln_1p()
+}
+
 pub(crate) fn log_sum_exp(lns: &[f64]) -> f64 {
     let m = lns.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if m == f64::NEG_INFINITY {
@@ -300,6 +309,40 @@ mod tests {
         assert!(EValue::from_ln(f64::INFINITY).is_err());
         assert_eq!(EValue::new(0.0).map(|e| e.ln()), Ok(f64::NEG_INFINITY));
         assert_eq!(EValue::from_ln(1e6).map(|e| e.value()), Ok(f64::INFINITY));
+    }
+
+    #[test]
+    fn guarded_ln_matches_the_definition_and_the_extremes() {
+        let eps: f64 = 0.01;
+        for &e in &[0.0_f64, 1e-300, 0.3, 1.0, 2.5, 1e10] {
+            let want = ((1.0 - eps) * e + eps).ln();
+            let got = guarded_ln(f64::ln(e), eps);
+            assert!((got - want).abs() <= 1e-15 * want.abs().max(1.0), "e={e}");
+        }
+        assert_eq!(guarded_ln(f64::NEG_INFINITY, eps), eps.ln());
+        assert_eq!(guarded_ln(f64::INFINITY, eps), f64::INFINITY);
+        // Huge e-values: exact, no overflow.
+        let l = 1e6;
+        assert!((guarded_ln(l, eps) - (l + (-eps).ln_1p())).abs() < 1e-9);
+        // Guarded factor is at least eps and at least (1 - eps) E.
+        for &l in &[-1e6_f64, -50.0, -1.0, 0.0, 1.0, 50.0] {
+            let g = guarded_ln(l, eps);
+            assert!(g >= eps.ln() - 1e-15);
+            assert!(g >= l + (-eps).ln_1p() - 1e-12);
+        }
+    }
+
+    #[test]
+    fn guarded_ln_keeps_full_precision_for_tiny_eps() {
+        // References from 60-digit decimal arithmetic. 0.1.3's
+        // `(1.0 - eps).ln()` form is off by ~1e-13 relative in the first.
+        for (eps, l, want) in [
+            (1e-15, -1e-3, -0.000_999_999_999_999_999_f64),
+            (1e-12, 5.0, 4.999_999_999_999_007_f64),
+        ] {
+            let g = guarded_ln(l, eps);
+            assert!((g - want).abs() <= 1e-15 * want.abs(), "eps={eps}: {g}");
+        }
     }
 
     #[test]

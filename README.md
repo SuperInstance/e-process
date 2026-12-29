@@ -35,7 +35,7 @@ conditions under which each one is valid. It has no dependencies.
 
 ```toml
 [dependencies]
-e-process = "0.1.3"
+e-process = "0.1.4"
 ```
 
 ---
@@ -299,6 +299,9 @@ provable interval with exact bisection.
 | Bet cap: guarded factor ≥ `ε`; worst one-step loss ≤ `−log10 ε` | proved (construction, §2.2); formula checked on a grid incl. `e = 0, 1e6` and log-space extremes | `guarded_matches_the_mixture_formula_and_validates_eps`, `guarded_zero_factor_is_exactly_eps_and_product_is_unchanged` |
 | Bet cap survives the recorded failure at the pre-registered bounds | tested: fixture of §3.3 (climb to `log10 E ≈ 113`, one underflowed factor, naive product exactly 0); rule = guarded min `log10 E > −300`, worst drop ≤ 2.05 dex, in-distribution cost ≤ 2%, steps inflation ≤ 25% — all four hold (2.256, 2.00 dex, 0.82%, 0%) | `tests/prereg_guard.rs`; `examples/guarded.rs` |
 | The cap is not default-on: plain `product` still zeroes on a zero factor | tested | `guarded_zero_factor_is_exactly_eps_and_product_is_unchanged` |
+| Bet cap holds the same four bounds beyond the one fixture (0.1.4) | tested: two seeded families × 2,000 runs × 400 steps, one exact zero at step 100 — external plug-in bettor (min `log10 E` −2.77, worst drop 2.00 dex, cost −0.11%, inflation −1.1%) and κ = ½-calibrated p-values (−2.05, 2.00 dex, 0.20%, 0%); guarded recovers in 100% of corrupted runs, naive in 0% | `tests/guard_verdict_families.rs` |
+| Guarded product keeps type-I control | proved (mixture with the e-value 1); simulated (0.1.4): `Monitor` on the guarded product under the null rejects 2.65% (betting) and 2.05% (calibrated) at α = 0.05 | `guard_keeps_the_type_i_error_under_alpha` |
+| Guard = fixed-weight mixture with 1; on a betting factor it is exactly the smaller bet `(1 − ε)λ` | proved; tested on a grid (0.1.4) | `tests/guard_properties.rs` |
 
 ---
 
@@ -455,10 +458,16 @@ fn main() -> Result<(), e_process::Error> {
     for _ in 0..50 {
         ln_sum += climb.ln();
     }
-    println!("naive climb:            log10 E = {:.1}", ln_sum as f64 / LN10);
+    println!(
+        "naive climb:            log10 E = {:.1}",
+        ln_sum as f64 / LN10
+    );
     let bad = 1e-50f64 as f32;
     ln_sum += bad.ln();
-    println!("naive after bad sample: E = {} (exactly zero, forever)", ln_sum.exp());
+    println!(
+        "naive after bad sample: E = {} (exactly zero, forever)",
+        ln_sum.exp()
+    );
 
     // ---- The guarded version survives the same factors -------------
     // Paper 13's pre-committed eps = 0.01: worst single-step loss is

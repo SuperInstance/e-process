@@ -1,5 +1,15 @@
 # Claim audit — e-process 0.1.3 (2026-12-28)
 
+## Changes in 0.1.4 (2026-12-29)
+
+| Claim | Status |
+|---|---|
+| The four-bound verdict rule holds beyond paper 13's one fixture | was *tested on one fixture*; now also **tested** on two seeded families × 2,000 runs (`tests/guard_verdict_families.rs`) |
+| Guarded product keeps type-I control | was *proved, untested*; now **simulated** (2.65% / 2.05% at α = 0.05) |
+| Guard is the mixture with 1 / the smaller bet on a betting factor | was *proved*; now **tested** on a grid (`tests/guard_properties.rs`) |
+| Guard computed without loss of precision | was *untested*; tiny-`ε` cases against 60-digit references now pinned, after the fix |
+| 0.1.3 was a compatible patch | **false**: it added a variant to an exhaustive `Error`; recorded in CHANGELOG |
+
 Method (claim-debt rule, Duet Round 6 Q3): every capability and
 number in the description, README, docs and linked paper is marked
 **implemented + tested**, **implemented, untested**, or **absent**;
