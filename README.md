@@ -1,5 +1,14 @@
 # e-process
 
+Anytime-valid inference in Rust: e-values, betting tests and confidence
+sequences for the mean of values in `[0, 1]`, valid however often you look.
+
+![Sixteen runs of the e-value of MeanTest: on fair-coin data it stays low (one run crosses, a false alarm), with true mean 0.6 it climbs through 1/α = 20](docs/figures/wealth.svg)
+
+**New here?** Start with [§2.0, the intuition](#20-the-intuition-betting-against-the-null)
+and [when to reach for it](#when-to-reach-for-it). The next two paragraphs
+describe the bet cap added in 0.1.3 for e-values that come from outside.
+
 **One bad sample blinds the naive monitor.** Feed an e-process e-values
 from outside — a plug-in likelihood ratio, another model's scores — and
 a single confidently-wrong sample can carry a factor of exactly 0 (in
@@ -90,9 +99,110 @@ martingales, and confidence sequences, and that gap is why this crate
 exists (`SCOUTING.md` gap #7). If you need a full experimentation platform,
 use a platform crate. If you need conformal risk control, use `risksieve`.
 
+### When to reach for it
+
+* **Monitoring a rate with a stopping rule you have not fixed**: an agent's
+  pass rate, an error rate, a conversion rate, each observation scored into
+  `[0, 1]`, looked at after every observation. `MeanTest` with a `Monitor`.
+* **Saying which values are still plausible, at any time**: a
+  `ConfidenceSequence` may be read after every observation, and over the whole
+  run it excludes the true mean with probability at most α.
+* **Pooling evidence from several monitors**: `EValue::mean` under any
+  dependence, `EValue::product` only for independent streams (§2.2; measured
+  in §3.2).
+* **E-values computed elsewhere** that could be exactly zero (a plug-in
+  likelihood ratio, another model's score): `EValue::guarded` (§2.2, §3.3).
+
+**Look elsewhere** for a fixed sample size looked at once (a classical test
+is more powerful, §3.2); for bit-exact replay or hardware without floating
+point ([`e-fixed`](https://crates.io/crates/e-fixed): integer Q16, tables
+rounded down); and for many hypotheses with the reported set chosen after
+looking ([`seqe-guard`](https://crates.io/crates/seqe-guard)). §2.0 compares
+the three.
+
+**Cost.** `MeanTest::observe` is O(1) in time and memory; a
+`ConfidenceSequence` stores every observation and `interval()` costs about
+120 passes over them (§5).
+
 ---
 
 ## 2. Theory
+
+### 2.0 The intuition: betting against the null
+
+*This section is shared, word for word, by the three evidence crates
+(`e-fixed`, `e-process`, `seqe-guard`).*
+
+Someone claims a coin is fair; you suspect it favours heads. Instead of
+computing a p-value, bet against the claim. Start with wealth 1. Before each
+toss, stake part of your current wealth on heads at the odds the claim calls
+fair. If the claim is true, no betting strategy can be expected to make money:
+your wealth is a fair game at best. If the claim is false, a sensible strategy
+grows your wealth multiplicatively. So **wealth is evidence**: it measures how
+badly the claim would lose to you, and a wealth of 1/α is evidence at level α.
+
+The guarantee that makes this useful is **Ville's inequality** (1939): wealth
+that starts at 1 and is a fair game (or worse) under the claim ever reaches
+1/α with probability at most α. "Ever" is the point. You may look after every
+observation and stop the first time wealth reaches 1/α, or stop for any other
+reason, and the false-alarm rate is still at most α. A classical p-value has
+no such property: checked after every observation, it eventually dips below α
+even when the claim is true.
+
+The words, made precise:
+
+- An **e-value** is a number E ≥ 0 whose expected value under the null is at
+  most 1. Markov's inequality gives P(E ≥ 1/α) ≤ α.
+- A **test supermartingale** is wealth W₀ = 1, W_t ≥ 0, with
+  E[W_t | past] ≤ W_{t−1} under the null. Its value at any stopping time is an
+  e-value (**optional stopping**), and Ville's inequality says
+  P(W_t ≥ 1/α for some t) ≤ α.
+- A **bet cap** bounds what one observation can cost before any data is seen:
+  if every factor W_t / W_{t−1} is at least ε > 0, no single bad sample can wipe
+  out the evidence.
+
+| | `e-fixed` | `e-process` | `seqe-guard` |
+|---|---|---|---|
+| Question | one stream of wins and losses: is the win rate above 1/2? | one stream of values in [0, 1]: is the mean m, and where is it? | many hypotheses arriving over time: how many of the ones I pick are real? |
+| Wealth kept as | `i64`, log2 in Q16, tables rounded down | `f64` log-wealth | `f64` log of a product of your e-values |
+| Bet | fixed fraction λ = k/16 | adaptive (aGRAPA, plug-in) or fixed | you supply e-values (or p-values and a calibrator) |
+| Answer | `ACCEPT` / `REFUSE-EVIDENCE` with a certificate | e-value, anytime p-value, confidence sequence | lower bound on true discoveries in any chosen set |
+| Bet cap | built in: a loss costs at most −log2(1 − k/16) bits, at most 4 | every factor ≥ 1 − c inside; `guarded(ε)` for outside e-values | `observe_*_guarded(ε)` for outside e-values |
+| Runs on | `no_std`, no float, no allocation | `std` | `std`; Python and TypeScript ports |
+| Pick it when | bits must replay exactly, or there is no FPU | you want general sequential statistics | you test many things and choose what to report after looking |
+
+
+**How this crate's pieces map onto the bet.** `MeanTest` is the bettor:
+before each observation it stakes a predictable fraction λ_t of its wealth
+on the mean being above (or below) m, at odds that are fair if the mean is m
+(§2.4). `Monitor` is Ville's rule: reject the first time wealth reaches 1/α
+(§2.3). `ConfidenceSequence` runs a bettor against every candidate mean at
+once and reports the means whose bettors are still poor (§2.5).
+`EValue::mean` and `EValue::product` pool bettors (§2.2), and
+`EValue::guarded` caps what one outside factor can cost.
+
+**Why peeking breaks a p-value and not an e-value.** The z-statistic of a
+fair coin, recomputed after every toss, is a scaled random walk. By the law
+of the iterated logarithm it exceeds any fixed level, 1.96 included, at
+arbitrarily late times with probability 1, so a z-test peeked at for long
+enough rejects every true null (cited from memory; Armitage, McPherson & Rowe
+1969 analysed the finite-horizon inflation). Wealth under the null is a test
+supermartingale, and Ville's inequality bounds its whole path at once. On the
+same 2,000 fair-coin streams, peeking after every observation
+(`cargo run --release --example proving_ground -- md`):
+
+| looks so far | naive z-test, peeked every step | e-process, aGRAPA, two-sided |
+|---|---|---|
+| 10 | 0.1440 (288/2000) | 0.0000 (0/2000) |
+| 100 | 0.3465 (693/2000) | 0.0220 (44/2000) |
+| 1000 | 0.5195 (1039/2000) | 0.0305 (61/2000) |
+| 10000 | 0.6415 (1283/2000) | 0.0360 (72/2000) |
+
+The z-test is still climbing at 10,000 looks. The e-process's rate also
+creeps up with the horizon, as it may, but Ville's bound holds for every
+horizon at once: its true rate cannot pass α = 0.05 at any horizon.
+
+![Fraction of fair-coin runs rejected by n looks: the naive z-test climbs past 0.6, the e-process stays below 0.05](docs/figures/peeking.svg)
 
 ### 2.1 Setting and notation
 
@@ -302,6 +412,7 @@ provable interval with exact bisection.
 | Bet cap holds the same four bounds beyond the one fixture (0.1.4) | tested: two seeded families × 2,000 runs × 400 steps, one exact zero at step 100 — external plug-in bettor (min `log10 E` −2.77, worst drop 2.00 dex, cost −0.11%, inflation −1.1%) and κ = ½-calibrated p-values (−2.05, 2.00 dex, 0.20%, 0%); guarded recovers in 100% of corrupted runs, naive in 0% | `tests/guard_verdict_families.rs` |
 | Guarded product keeps type-I control | proved (mixture with the e-value 1); simulated (0.1.4): `Monitor` on the guarded product under the null rejects 2.65% (betting) and 2.05% (calibrated) at α = 0.05 | `guard_keeps_the_type_i_error_under_alpha` |
 | Guard = fixed-weight mixture with 1; on a betting factor it is exactly the smaller bet `(1 − ε)λ` | proved; tested on a grid (0.1.4) | `tests/guard_properties.rs` |
+| Peeked z-test rejection keeps growing with the horizon; the e-process stays under α (§2.0) | measured: 2,000 shared fair-coin runs, 10 to 10,000 looks | `examples/proving_ground.rs` (`-- md`) |
 
 ---
 
@@ -376,6 +487,12 @@ so the counts are a deterministic function of the seeds. They depend on
 `f64` `ln_1p`/`exp` only through exact threshold comparisons, so they are
 expected, but not verified, to be identical on other platforms.
 
+Re-run on 2026-12-29 in a cloud session (x86_64 Linux, rustc 1.100.1): every
+count below is identical. `cargo run --release --example proving_ground -- md`
+prints each table of this README as markdown (checked row by row against this
+file), and `-- json` prints the data behind the figures, which
+`python3 docs/figures/make_figures.py` redraws.
+
 **Type-I error under continuous peeking.** `H0: mean = 0.5` is true,
 `α = 0.05`, `n = 1000` observations, peeked after every one, 10,000 runs:
 
@@ -410,6 +527,8 @@ seed 301:
 
 Time-uniform miscoverage (the true mean excluded at *any* `t ≤ 500`, over
 500 runs) was 0.0240 (12/500).
+
+![The 95% confidence sequence for one Bernoulli(0.3) run, as a band narrowing over n = 5 to 10,000, with the fixed-n Wald interval inside it](docs/figures/cs.svg)
 
 **Composition under the null.** Peeking every step, `n = 1000`, 4,000
 runs:
@@ -557,6 +676,13 @@ detection at the same step (7) as the naive variant. Those are that
 experiment's numbers, not this crate's; the crate's numbers are the
 fixture's, above.
 
+![log10 E over the fixture: the naive product falls to exactly 0 at the zero factor and stays there; the guarded product drops 2.00 dex and keeps climbing](docs/figures/betcap.svg)
+
+The figure follows the fixture's 51 factors and then, as an illustration
+only, 20 more ordinary factors of `10^2.26`: the naive product is 0 from the
+zero on, so no later evidence can move it, while the guarded product loses
+exactly `−log10 ε = 2` dex at the zero and keeps climbing.
+
 ---
 
 ## 4. API guide
@@ -626,6 +752,9 @@ and feed the result to one `Monitor`. Section 3.2 measures all three cases.
 
 ## 5. Honest limitations
 
+This is the list of what this version does and does not do, checked against
+0.1.4 on 2026-12-29 by the tests and the proving ground.
+
 * **Bounded observations only.** Values must lie in `[0, 1]`. Rescale
   data in a known range `[a, b]` with `(x − a)/(b − a)`. Unbounded or
   heavy-tailed data need different e-processes, which are not provided.
@@ -649,6 +778,9 @@ and feed the result to one `Monitor`. Section 3.2 measures all three cases.
 * **Conservative in practice.** Measured type-I rates were 0.026–0.037 at
   `α = 0.05` over 1,000 steps. Ville's bound is not tight for
   discrete-time, finite-horizon runs.
+  The slack shrinks as the horizon grows: on 2,000 longer runs the aGRAPA
+  rate was 0.0305 by 1,000 looks and 0.0360 by 10,000 (§2.0). The bound
+  holds at every horizon; the measured margin under it is not a constant.
 * **Lower power than fixed-horizon tests** when the horizon is known and
   you look only once (§3.2: 0.51 vs 0.90 at mean 0.55).
 * **Floating point.** Wealth is exact up to `f64` rounding of `ln_1p`. The
@@ -658,7 +790,10 @@ and feed the result to one `Monitor`. Section 3.2 measures all three cases.
 * **Platform.** The crate needs `std` (it uses `Vec` and
   `std::error::Error`) and has no `unsafe`. The declared MSRV is 1.70 but
   has only been built and tested with rustc 1.93.1 (0.1.2) and 1.99.1
-  (0.1.3).
+  (0.1.3). The 0.1.4 release gates (2026-12-29) record `cargo +1.70.0 test`
+  passing (not re-run for this README revision).
+  Results are `f64`: for bit-exact replay across machines, or no floating
+  point at all, use `e-fixed`.
 * **The bet cap bounds damage, not correctness, and is not
   default-on.** A guarded process survives a bad sample; whether the
   surviving process's alarms are right is a separate question (paper
@@ -667,7 +802,9 @@ and feed the result to one `Monitor`. Section 3.2 measures all three cases.
   cost bound is the contract, not a promise of a gain. And `ε` tuned
   after seeing the stream voids the pre-stated reading of the bound.
 * **Not provided:** mixture/universal-inference e-processes, e-values for
-  composite parametric nulls, e-BH multiple testing, and change detection.
+  composite parametric nulls, e-BH multiple testing, and change detection. For
+  online multiple testing with post-hoc selection, see `seqe-guard`
+  (closed testing with sequential e-values).
 
 ---
 
@@ -696,6 +833,19 @@ the SuperInstance estate. It fills
   `α` by the union bound, and a fixed-weight `EValue::weighted_mean` spends
   one `α` across many e-processes. The shared quantity is the `α` share,
   an `f64`. Neither crate depends on the other.
+
+* **[e-fixed](https://crates.io/crates/e-fixed)** and
+  **[seqe-guard](https://github.com/SuperInstance/seqe-guard)** are the
+  other two evidence crates (§2.0). `e-fixed` is the same betting idea for
+  binary outcomes in integer Q16, with tables rounded down so the integer
+  process is dominated by the true one; `seqe-guard` multiplies sequential
+  e-values across many hypotheses and carries the same bet cap. In the
+  fleet's math doc ("The mathematics under the fleet") all three implement
+  row 7, "E-processes and anytime validity, with a bet cap": here the cap is
+  the truncation `1 − c` on every internal factor and `guarded(ε)` on outside
+  ones, each fixed before the data. An e-value is the doc's **honest
+  quantity** for evidence: a number whose meaning (`P(ever ≥ 1/α) ≤ α`) is
+  certified, not estimated.
 
 ---
 
