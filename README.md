@@ -658,7 +658,7 @@ and feed the result to one `Monitor`. Section 3.2 measures all three cases.
 * **Platform.** The crate needs `std` (it uses `Vec` and
   `std::error::Error`) and has no `unsafe`. The declared MSRV is 1.70 but
   has only been built and tested with rustc 1.93.1 (0.1.2) and 1.99.1
-  (0.1.3).
+  (0.1.3, 0.1.4).
 * **The bet cap bounds damage, not correctness, and is not
   default-on.** A guarded process survives a bad sample; whether the
   surviving process's alarms are right is a separate question (paper
