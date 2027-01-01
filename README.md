@@ -44,7 +44,7 @@ conditions under which each one is valid. It has no dependencies.
 
 ```toml
 [dependencies]
-e-process = "0.1.4"
+e-process = "0.1.5"
 ```
 
 ---
