@@ -790,7 +790,7 @@ This is the list of what this version does and does not do, checked against
 * **Platform.** The crate needs `std` (it uses `Vec` and
   `std::error::Error`) and has no `unsafe`. The declared MSRV is 1.70 but
   has only been built and tested with rustc 1.93.1 (0.1.2) and 1.99.1
-  (0.1.3). The 0.1.4 release gates (2026-12-29) record `cargo +1.70.0 test`
+  (0.1.3, 0.1.4). The 0.1.4 release gates (2026-12-29) record `cargo +1.70.0 test`
   passing (not re-run for this README revision).
   Results are `f64`: for bit-exact replay across machines, or no floating
   point at all, use `e-fixed`.
